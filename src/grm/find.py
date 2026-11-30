@@ -17,6 +17,10 @@ log = logging.getLogger(__name__)
 
 @app.command("find", help="Recursively search for local git repositories")
 def cmd_find(
+    path: Annotated[Path, typer.Argument(
+        dir_okay=True,
+        help="Repository search path",
+    )],
     depth: Annotated[int, typer.Option(
         "-d", "--depth",
         help="Maximum search recursion depth (0 for no limit)",
@@ -34,7 +38,7 @@ def cmd_find(
         help="Sort result output",
     )] = False,
 ):
-    repos = find_repos(Path.cwd(), FindOptions(depth, hidden, filters))
+    repos = find_repos(path, FindOptions(depth, hidden, filters))
     if sort:
         repos = list(repos)
         repos.sort(key=lambda r: r.path)

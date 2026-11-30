@@ -9,6 +9,7 @@ import typer
 
 from grm.config import app as config_app
 from grm.find import app as find_app
+from grm.status import app as status_app
 from grm.sync import app as sync_app
 from grm.util import ConsoleHandler, GrmException, InvalidArgsError, UserAbort
 
@@ -20,6 +21,7 @@ app = typer.Typer(name=APP_NAME, help=APP_HELP)
 
 app.add_typer(config_app, name="config")
 app.add_typer(find_app)
+app.add_typer(status_app)
 app.add_typer(sync_app)
 
 log = logging.getLogger(__name__)

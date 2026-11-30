@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from dataclasses import dataclass
 from fnmatch import fnmatch
 import logging
@@ -194,6 +195,48 @@ class Text:
         return NotImplemented
 
 
+class TableView:
+    def __init__(self):
+        self.column_names: list[str] = []
+        self.rows: list[Collection] = []
+
+    def add_column(self, name: str):
+        self.column_names.append(name)
+
+    def add_row(self, row: Collection):
+        self.rows.append(row)
+
+    def __str__(self):
+        str_rows: list[list[str]] = [
+            [col if type(col) is str else str(col) for col in row]
+            for row in self.rows
+        ]
+        n_cols = max(
+            max(len(row) for row in self.rows),
+            len(self.column_names)
+        )
+        col_sizes: list[int] = [0] * n_cols
+        for i, col in enumerate(self.column_names):
+            col_sizes[i] = max(col_sizes[i], len(col))
+
+        for row in str_rows:
+            for i, col in enumerate(row):
+                col_sizes[i] = max(col_sizes[i], len(col))
+
+        column_names: list[str] = [
+            name + (" " * (col_sizes[i] - len(name)))
+            for i, name in enumerate(self.column_names)
+        ]
+
+        for row in str_rows:
+            for i, col in enumerate(row):
+                row[i] = col + (" " * (col_sizes[i] - len(col)))
+
+        return " ".join(column_names) \
+            + os.linesep \
+            + os.linesep.join(" ".join(row) for row in str_rows)
+
+
 class TqdmWrapper:
     def __init__(
         self,
@@ -286,12 +329,17 @@ class ConsoleHandler(logging.StreamHandler):
             return False
 
 
-def run_cmd(cwd: Path | None, args, timeout: float | None = 10.0):
+def run_cmd(
+    cwd: Path | None,
+    args,
+    timeout: float | None = 10.0,
+    check: bool = True
+):
     try:
         return subprocess.run(
             args,
             cwd=cwd,
-            check=True,
+            check=check,
             capture_output=True,
             text=True,
             encoding="utf-8",

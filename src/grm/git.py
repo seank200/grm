@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import enum
 import logging
 from pathlib import Path, PurePath
 import subprocess
@@ -94,6 +95,115 @@ class GitWorktree:
         )
 
 
+class StatusCode(enum.Enum):
+    UNMODIFIED = " "
+    MODIFIED = "M"
+    TYPE_CHANGED = "T"
+    ADDED = "A"
+    DELETED = "D"
+    RENAMED = "R"
+    COPIED = "C"
+    UNMERGED = "U"
+    IGNORED = "!"
+    UNTRACKED = "?"
+
+
+@dataclass
+class FileStatus:
+    index: StatusCode  # index
+    worktree: StatusCode  # worktree
+    path: Path
+    original_path: Optional[Path] = None
+
+    @staticmethod
+    def parse(line: str):
+        x = StatusCode(line[0])
+        y = StatusCode(line[1])
+
+        parts = line[3:].split(" -> ")
+        if len(parts) >= 2:
+            original_path = parts[0].strip("\"")
+            path = parts[1].strip("\"")
+        else:
+            original_path = None
+            path = parts[0].strip("\"")
+
+        return FileStatus(
+            index=x,
+            worktree=y,
+            path=Path(path),
+            original_path=Path(original_path) if original_path else None,
+        )
+
+
+@dataclass
+class GitStatus:
+    files: list[FileStatus] = field(default_factory=list)
+
+    untracked: bool = False
+    unmerged: int = 0
+    staged: int = 0
+    modified: int = 0
+    deleted: int = 0
+    renamed: int = 0
+    copied: int = 0
+    type_changed: int = 0
+
+    def short(self) -> str:
+        s = ""
+        s += "?" if self.untracked else "-"
+        s += "M" if self.modified else "-"
+        s += "R" if self.renamed else "-"
+        s += "D" if self.deleted else "-"
+        s += "C" if self.copied else "-"
+        s += "T" if self.type_changed else "-"
+        s += "A" if self.staged else "-"
+        s += "U" if self.unmerged else "-"
+        return s
+
+    def append(self, file_status: FileStatus):
+        self.files.append(file_status)
+
+        if file_status.index == StatusCode.UNTRACKED \
+                or file_status.worktree == StatusCode.UNTRACKED:
+            self.untracked = True
+
+        elif file_status.index == StatusCode.IGNORED \
+                or file_status.worktree == StatusCode.IGNORED:
+            pass
+
+        elif (file_status.index == StatusCode.UNMERGED
+              or file_status.worktree == StatusCode.UNMERGED) \
+            or (file_status.index == StatusCode.DELETED
+                and file_status.worktree == StatusCode.DELETED) \
+            or (file_status.index == StatusCode.ADDED
+                and file_status.worktree == StatusCode.ADDED):
+            self.unmerged += 1
+
+        elif file_status.index == StatusCode.DELETED \
+                or file_status.worktree == StatusCode.DELETED:
+            self.deleted += 1
+
+        elif file_status.index == StatusCode.RENAMED \
+                or file_status.worktree == StatusCode.RENAMED:
+            self.renamed += 1
+
+        elif file_status.index == StatusCode.COPIED \
+                or file_status.worktree == StatusCode.COPIED:
+            self.copied += 1
+
+        elif file_status.index == StatusCode.TYPE_CHANGED \
+                or file_status.worktree == StatusCode.TYPE_CHANGED:
+            self.type_changed += 1
+
+        else:
+            if file_status.index != StatusCode.UNMODIFIED:
+                self.staged += 1
+
+            if file_status.worktree != StatusCode.UNMODIFIED:
+                self.modified += 1
+
+
 class GitRepository:
     @staticmethod
     def clone(url: str, path: Path) -> "GitRepository":
@@ -131,6 +241,78 @@ class GitRepository:
 
     def __eq__(self, value):
         return isinstance(value, GitRepository) and self.path == value.path
+
+    def is_shallow(self, worktree: GitWorktree | None = None) -> bool:
+        cwd = worktree.path if worktree else self.path
+        try:
+            proc = run_cmd(
+                cwd,
+                ("git", "rev-parse", "--is-shallow-repository"),
+            )
+        except subprocess.CalledProcessError as exc:
+            raise GitException(
+                cwd,
+                "Failed to check if repository is shallow",
+            ) from exc
+
+        output = proc.stdout.strip()
+
+        if output == "true":
+            return True
+
+        elif output == "false":
+            return False
+
+        raise GitException(
+            cwd,
+            "Failed to check if repository is shallow. "
+            f"Unexpected git-rev-parse output: {output}"
+        )
+
+    def is_head_detached(self, worktree: GitWorktree | None = None) -> bool:
+        cwd = worktree.path if worktree else self.path
+        proc = run_cmd(
+            cwd,
+            ("git", "symbolic-ref", "-q", "HEAD"),
+            check=False,
+        )
+        return proc.returncode == 1
+
+    def is_empty(self, worktree: GitWorktree | None = None) -> bool:
+        cwd = worktree.path if worktree else self.path
+
+        proc = run_cmd(
+            cwd,
+            ("git", "rev-parse", "--quiet", "--verify", "HEAD"),
+            check=False,
+        )
+
+        return proc.returncode == 1
+
+    def is_bare(self, worktree: GitWorktree | None = None) -> bool:
+        cwd = worktree.path if worktree else self.path
+
+        try:
+            proc = run_cmd(cwd, ("git", "rev-parse", "--is-bare-repository"))
+        except subprocess.CalledProcessError as exc:
+            raise GitException(
+                cwd,
+                "Failed to check if repository is bare",
+            ) from exc
+
+        output = proc.stdout.strip()
+
+        if output == "true":
+            return True
+
+        elif output == "false":
+            return False
+
+        raise GitException(
+            cwd,
+            "Failed to check if repository is bare. "
+            f"Unexpected git-rev-parse output: {output}"
+        )
 
     def resolve(self) -> 'GitRepository':
         worktree = self.main_worktree()
@@ -391,3 +573,21 @@ class GitRepository:
 
         self.clear_cache()
         return proc
+
+    def status(self, worktree: GitWorktree | None = None) -> GitStatus:
+        cwd = worktree.path if worktree else self.path
+        try:
+            proc = run_cmd(cwd, ("git", "status", "--porcelain"))
+        except subprocess.CalledProcessError as exc:
+            raise GitException(
+                cwd,
+                "Failed to check status"
+            ) from exc
+
+        status = GitStatus()
+
+        for line in proc.stdout.splitlines():
+            if line:
+                status.append(FileStatus.parse(line))
+
+        return status
