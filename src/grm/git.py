@@ -21,9 +21,9 @@ class GitException(GrmException):
 
     def __str__(self):
         if not isinstance(self.__cause__, subprocess.CalledProcessError):
-            return super().__str__()
+            return f"{super().__str__()} ({self.path})"
 
-        return f"{super().__str__()}.\n{self.__cause__.stderr}".rstrip("\n")
+        return f"{super().__str__()} ({self.path}).\n{self.__cause__.stderr}".rstrip("\n")
 
 
 @dataclass

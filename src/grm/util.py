@@ -212,7 +212,7 @@ class TableView:
             for row in self.rows
         ]
         n_cols = max(
-            max(len(row) for row in self.rows),
+            max(len(row) for row in self.rows) if self.rows else 0,
             len(self.column_names)
         )
         col_sizes: list[int] = [0] * n_cols
@@ -223,18 +223,20 @@ class TableView:
             for i, col in enumerate(row):
                 col_sizes[i] = max(col_sizes[i], len(col))
 
-        column_names: list[str] = [
-            name + (" " * (col_sizes[i] - len(name)))
-            for i, name in enumerate(self.column_names)
-        ]
+        if self.column_names:
+            column_names: list[str] = [
+                name + (" " * (col_sizes[i] - len(name)))
+                for i, name in enumerate(self.column_names)
+            ]
+            s = " ".join(column_names) + os.linesep
+        else:
+            s = ""
 
         for row in str_rows:
             for i, col in enumerate(row):
                 row[i] = col + (" " * (col_sizes[i] - len(col)))
 
-        return " ".join(column_names) \
-            + os.linesep \
-            + os.linesep.join(" ".join(row) for row in str_rows)
+        return s + os.linesep.join(" ".join(row) for row in str_rows)
 
 
 class TqdmWrapper:

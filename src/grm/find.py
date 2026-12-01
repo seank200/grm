@@ -7,7 +7,7 @@ from typing import Annotated
 import typer
 
 from grm.config import FindOptions
-from grm.git import GitRepository
+from grm.git import GitException, GitRepository
 from grm.util import matches_globs
 
 
@@ -99,7 +99,11 @@ def find_repos(path: Path, opts: FindOptions) -> set[GitRepository]:
             continue
 
         if S_ISREG(mode):  # linked worktree
-            repos.add(GitRepository(dirpath).resolve())
+            try:
+                resolved_repo = GitRepository(dirpath).resolve()
+                repos.add(resolved_repo)
+            except GitException as exc:
+                log.warning("WARNING: %s", exc)
         elif S_ISDIR(mode):  # main worktree
             repos.add(GitRepository(dirpath))
         else:
