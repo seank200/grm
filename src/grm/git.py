@@ -20,10 +20,13 @@ class GitException(GrmException):
         self.path = path
 
     def __str__(self):
-        if not isinstance(self.__cause__, subprocess.CalledProcessError):
-            return f"{super().__str__()} ({self.path})"
+        if isinstance(self.__cause__, subprocess.CalledProcessError):
+            return f"{super().__str__()} ({self.path}).\n{self.__cause__.stderr}".rstrip("\n")
 
-        return f"{super().__str__()} ({self.path}).\n{self.__cause__.stderr}".rstrip("\n")
+        if self.__cause__ is not None:
+            return f"{super().__str__()} ({self.path}). {self.__cause__}"
+
+        return f"{super().__str__()} ({self.path})"
 
 
 @dataclass
@@ -160,6 +163,11 @@ class GitStatus:
         s += "A" if self.staged else "-"
         s += "U" if self.unmerged else "-"
         return s
+
+    def is_clean(self) -> bool:
+        return int(self.untracked) + self.unmerged + self.staged \
+                + self.modified + self.deleted + self.renamed \
+                + self.copied + self.type_changed == 0
 
     def append(self, file_status: FileStatus):
         self.files.append(file_status)
@@ -578,6 +586,11 @@ class GitRepository:
         cwd = worktree.path if worktree else self.path
         try:
             proc = run_cmd(cwd, ("git", "status", "--porcelain"))
+        except FileNotFoundError as exc:
+            raise GitException(
+                cwd,
+                "Failed to check status"
+            ) from exc
         except subprocess.CalledProcessError as exc:
             raise GitException(
                 cwd,

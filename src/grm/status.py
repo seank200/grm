@@ -1,6 +1,6 @@
 import logging
 import typer
-from typing import Annotated
+from typing import Annotated, Optional
 from pathlib import Path
 
 from grm.config import FindOptions
@@ -33,13 +33,17 @@ def cmd_status(
         "-g", "--glob",
         help="Repository path filter (relative from search root path)",
     )] = [],
+    clean_only: Annotated[Optional[bool], typer.Option(
+        "--clean/--dirty",
+        show_default="Show all",
+        help="Show only clean/dirty repositories",
+    )] = None,
 ):
     repos = find_repos(path, FindOptions(depth, hidden, filters))
 
     table = TableView()
 
     for repo in repos:
-        log.debug("%s", repo.path)
         try:
             for worktree in repo.list_worktrees():
                 if worktree.path.is_relative_to(path):
@@ -48,6 +52,14 @@ def cmd_status(
                     worktree_path = worktree.path
 
                 status = repo.status(worktree)
+
+                if clean_only is True:
+                    if not status.is_clean():
+                        continue
+                elif clean_only is False:
+                    if status.is_clean():
+                        continue
+
                 branch = repo.current_branch(worktree=worktree)
 
                 branch_name = branch.name_short if branch else None
@@ -62,12 +74,5 @@ def cmd_status(
                 ))
         except GitException as exc:
             log.error("ERROR: %s", exc)
-            table.add_row((
-                ".......",
-                "-",
-                "-",
-                "-",
-                str(repo.path),
-            ))
 
     print(table)
