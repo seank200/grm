@@ -7,7 +7,7 @@ from grm.clone import clone_repos
 from grm.config import WorktreeOptions, get_config
 from grm.fetch import fetch_repos
 from grm.find import find_repos
-from grm.git import GitRepository
+from grm.git import GitException, GitRepository
 from grm.merge import merge_repos
 
 
@@ -31,6 +31,9 @@ def cmd_sync(
             log.info("Syncing '%s' (%s)...", workspace.name, workspace.path)
         else:
             log.info("Syncing '%s'...", workspace.path)
+
+        if not workspace.path.exists(follow_symlinks=False):
+            workspace.path.mkdir(parents=True)
 
         cloned_repos = clone_repos(workspace.path, workspace.sync.clone)
         found_repos = find_repos(workspace.path, workspace.sync.find)
@@ -82,10 +85,13 @@ def sync_worktrees(
         if worktree_path in existing_paths:
             continue
 
-        worktree = repo.create_worktree(worktree_path, options.ref)
-        log.info(
-            "Created worktree '%s' (%s) <- '%s'",
-            worktree_path,
-            options.ref,
-            repo.path.relative_to(workspace),
-        )
+        try:
+            worktree = repo.create_worktree(worktree_path, options.ref)
+            log.info(
+                "Created worktree '%s' (%s) <- '%s'",
+                worktree_path,
+                options.ref,
+                repo.path.relative_to(workspace),
+            )
+        except GitException as exc:
+            log.error("ERROR: %s", exc)

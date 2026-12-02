@@ -37,7 +37,7 @@ def merge_repos(
                     is_success = False
                     log.error(
                         "ERROR: Failed to merge '%s'. %s",
-                        repo.path.relative_to(workspace),
+                        worktree.path.relative_to(workspace),
                         exc,
                     )
                     break
