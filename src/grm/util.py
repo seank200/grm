@@ -1,5 +1,4 @@
 from collections.abc import Collection
-from dataclasses import dataclass
 from fnmatch import fnmatch
 import logging
 import os
@@ -99,102 +98,6 @@ class RemoteRepository:
         return self._path.name.removesuffix(".git")
 
 
-@dataclass
-class TextValue:
-    value: str
-    color: AnsiColor | None
-    bold: bool
-    reset: bool
-
-    def has_style(self) -> bool:
-        return bool(self.color) or self.bold or self.reset
-
-    def __str__(self):
-        if self.color:
-            s = ANSI_COLORS[self.color]
-        else:
-            s = ""
-
-        if self.bold:
-            s += ANSI_BOLD
-
-        s += self.value
-
-        if self.reset:
-            s += ANSI_RESET
-
-        return s
-
-
-class Text:
-    def __init__(
-        self,
-        value: str | None,
-        *,
-        color: AnsiColor | None = None,
-        bold: bool = False,
-        reset: bool = False,
-    ):
-        if value is None:
-            self._values: list[TextValue] = []
-        else:
-            self._values: list[TextValue] = [
-                TextValue(value=value, color=color, bold=bold, reset=reset),
-            ]
-        self.style: bool = True
-
-    def append(self, value: Union[str, "Text"]):
-        if type(value) is str:
-            self._values[-1].value += value
-        elif isinstance(value, Text):
-            self._values.extend(value._values)
-        else:
-            raise TypeError(f"Unsupported value type: {type(value).__name__}")
-
-    def plain(self) -> str:
-        return "".join(v.value for v in self._values)
-
-    def format(self, *args, **kwargs):
-        return self.__str__().format(*args, **kwargs)
-
-    def __str__(self):
-        if self.style:
-            s = ""
-            for v in self._values:
-                if v.color:
-                    s += ANSI_COLORS[v.color]
-                if v.bold:
-                    s += ANSI_BOLD
-                s += v.value
-                if v.reset:
-                    s += ANSI_RESET
-            return s
-
-        return self.plain()
-
-    def __bool__(self):
-        return any(bool(v.value) for v in self._values)
-
-    def __add__(self, other):
-        t = Text(None)
-        t.append(self)
-
-        if type(other) is str or isinstance(other, Text):
-            t.append(other)
-            return t
-
-        return NotImplemented
-
-    def __mul__(self, other):
-        if type(other) is int:
-            t = Text(None)
-            for _ in range(other):
-                t.append(self)
-            return t
-
-        return NotImplemented
-
-
 class TableView:
     def __init__(self):
         self.column_names: list[str] = []
@@ -292,11 +195,6 @@ class ConsoleHandler(logging.StreamHandler):
             self.handleError(record)
 
     def format(self, record: logging.LogRecord):
-        if record.args:
-            for arg in record.args:
-                if isinstance(arg, Text):
-                    arg.style = self.color_enabled
-
         msg = super().format(record)
 
         if self.color_enabled:
