@@ -79,7 +79,8 @@ def render_status(
 
     branch = repo.current_branch()
     if branch is None:
-        head_text = repo.describe()
+        head_text = Text("(empty)", dim=True) if repo.is_empty() \
+                else repo.describe()
         track_text = " "
         upstream_text = "-"
     else:
