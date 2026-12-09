@@ -1,24 +1,36 @@
 import logging
-import typer
-from typing import Annotated, Optional
 from pathlib import Path
+import typer
+from typing import Annotated, Optional, NamedTuple
+import sys
 
-from grm.config import FindOptions
+from grm.console import Text, Table
 from grm.find import find_repos
-from grm.git import GitException
-from grm.util import TableView
+from grm.git import (
+    GitException,
+    GitRepository,
+    GitStatus,
+    StatusCode,
+    UpstreamTrack
+)
+
+
+class StatusRow(NamedTuple):
+    status: str | Text
+    head: str | Text
+    track: str | Text
+    upstream: str | Text
+    path: str | Text
 
 
 app = typer.Typer()
 log = logging.getLogger(__name__)
 
 
-@app.command("status")
+@app.command("status", help="Check repository status")
 def cmd_status(
     path: Annotated[Path, typer.Argument(
         dir_okay=True,
-        show_default="Current working directory",
-        default_factory=Path.cwd,
         help="Repository search path",
     )],
     depth: Annotated[int, typer.Option(
@@ -33,46 +45,92 @@ def cmd_status(
         "-g", "--glob",
         help="Repository path filter (relative from search root path)",
     )] = [],
-    clean_only: Annotated[Optional[bool], typer.Option(
-        "--clean/--dirty",
-        show_default="Show all",
-        help="Show only clean/dirty repositories",
+    sort: Annotated[bool, typer.Option(
+        "--sort",
+        help="Sort output by repository path",
+    )] = False,
+    color: Annotated[Optional[bool], typer.Option(
+        show_default="auto",
+        help="Always/never enable colors in output",
     )] = None,
 ):
-    repos = find_repos(path, FindOptions(depth, hidden, filters))
+    repos = find_repos(path, depth=depth, hidden=hidden, filters=filters)
 
-    table = TableView()
+    table: Table = Table(color=sys.stdout.isatty() if color is None else color)
 
     for repo in repos:
         try:
-            for worktree in repo.list_worktrees():
-                if worktree.path.is_relative_to(path):
-                    worktree_path = worktree.path.relative_to(path)
-                else:
-                    worktree_path = worktree.path
-
-                status = repo.status(worktree)
-
-                if clean_only is True:
-                    if not status.is_clean():
-                        continue
-                elif clean_only is False:
-                    if status.is_clean():
-                        continue
-
-                branch = repo.current_branch(worktree=worktree)
-
-                branch_name = branch.name_short if branch else None
-                upstream_name = branch.upstream_short if branch else None
-
-                table.add_row((
-                    status.short(),
-                    branch_name if branch_name else "-",
-                    upstream_name if upstream_name else "-",
-                    branch.track if branch else "-",
-                    str(worktree_path),
-                ))
-        except GitException as exc:
+            table.add_row(render_status(path, repo))
+        except (GitException, FileNotFoundError) as exc:
             log.error("ERROR: %s", exc)
 
+    if sort:
+        table.sort(key=lambda x: x[4])
+
     print(table)
+
+
+def render_status(
+    workspace: Path,
+    repo: GitRepository,
+) -> StatusRow:
+    status = repo.status()
+    status_text = short_status(status)
+
+    branch = repo.current_branch()
+    if branch is None:
+        head_text = repo.describe()
+        track_text = " "
+        upstream_text = "-"
+    else:
+        upstream = branch.upstream_short
+        if upstream:
+            track = UpstreamTrack(branch.track)
+            if track == UpstreamTrack.BEHIND:
+                head_text = branch.name_short
+                track_text = Text(track.value, fg="cyan")
+                upstream_text = Text(upstream, fg="cyan")
+            elif track == UpstreamTrack.AHEAD:
+                head_text = Text(branch.name_short, fg="cyan")
+                track_text = Text(track.value, fg="cyan")
+                upstream_text = upstream
+            elif track == UpstreamTrack.DIVERGED:
+                head_text = Text(branch.name_short, fg="red")
+                track_text = Text(track.value, fg="red")
+                upstream_text = Text(upstream, fg="red")
+            else:
+                head_text = branch.name_short
+                track_text = " "
+                upstream_text = upstream
+        else:
+            head_text = branch.name_short
+            track_text = " "
+            upstream_text = "-"
+
+    repo_path = Text(
+        str(repo.path.relative_to(workspace, walk_up=True)),
+        fg="default" if status.is_clean() else "red",
+    )
+
+    return StatusRow(
+        status_text,
+        head_text,
+        track_text,
+        upstream_text,
+        repo_path
+    )
+
+
+def short_status(status: GitStatus) -> Text:
+    t = Text()
+    index, worktree = status.summary()
+
+    for code in [c for c in StatusCode][:-2]:
+        if worktree[code]:
+            t += Text(code.value, fg="red")
+        elif index[code]:
+            t += Text(code.value, fg="green")
+        else:
+            t += Text("-")
+
+    return t

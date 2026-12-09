@@ -3,13 +3,13 @@ import enum
 import logging
 from pathlib import Path, PurePath
 import subprocess
-from typing import ClassVar, Optional
+from typing import ClassVar, NamedTuple, Optional
 
 from grm.util import GrmException, run_cmd
 
 
-CLONE_TIMEOUT = 30.0
-FETCH_TIMEOUT = 16.0
+CLONE_TIMEOUT = 30.0  # Timeout for cloning a single repository
+FETCH_TIMEOUT = 16.0  # Timeout for fetching from a single remote
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +27,13 @@ class GitException(GrmException):
             return f"{super().__str__()} ({self.path}). {self.__cause__}"
 
         return f"{super().__str__()} ({self.path})"
+
+
+class UpstreamTrack(enum.Enum):
+    IN_SYNC = "="
+    AHEAD = ">"
+    BEHIND = "<"
+    DIVERGED = "<>"
 
 
 @dataclass
@@ -54,14 +61,21 @@ class GitBranch:
 
     @property
     def name_short(self) -> str:
-        return self.name[self.name.find("/", 5)+1:]
+        return self.name[self.name.find("/", len("refs/"))+1:]
 
     @property
     def upstream_short(self) -> Optional[str]:
         if self.upstream is None:
             return None
 
-        return self.upstream[self.upstream.find("/", 5)+1:]
+        return self.upstream[self.upstream.find("/", len("refs/"))+1:]
+
+    @property
+    def upstream_track(self) -> Optional[UpstreamTrack]:
+        if self.track is None:
+            return None
+
+        return UpstreamTrack(self.track)
 
 
 @dataclass
@@ -99,7 +113,6 @@ class GitWorktree:
 
 
 class StatusCode(enum.Enum):
-    UNMODIFIED = " "
     MODIFIED = "M"
     TYPE_CHANGED = "T"
     ADDED = "A"
@@ -107,14 +120,16 @@ class StatusCode(enum.Enum):
     RENAMED = "R"
     COPIED = "C"
     UNMERGED = "U"
-    IGNORED = "!"
     UNTRACKED = "?"
+
+    UNMODIFIED = " "
+    IGNORED = "!"
 
 
 @dataclass
 class FileStatus:
-    index: StatusCode  # index
-    worktree: StatusCode  # worktree
+    index: StatusCode
+    worktree: StatusCode
     path: Path
     original_path: Optional[Path] = None
 
@@ -139,77 +154,37 @@ class FileStatus:
         )
 
 
+class StatusSummary(NamedTuple):
+    x: dict[StatusCode, int]
+    y: dict[StatusCode, int]
+
+
 @dataclass
 class GitStatus:
     files: list[FileStatus] = field(default_factory=list)
 
-    untracked: bool = False
-    unmerged: int = 0
-    staged: int = 0
-    modified: int = 0
-    deleted: int = 0
-    renamed: int = 0
-    copied: int = 0
-    type_changed: int = 0
+    def is_clean(self, *, untracked: bool = False) -> bool:
+        for status in self.files:
+            if status.worktree == StatusCode.UNTRACKED and untracked:
+                return False
+            elif status.index == StatusCode.IGNORED \
+                    or status.worktree == StatusCode.IGNORED:
+                continue
+            elif status.index != StatusCode.UNMODIFIED \
+                    or status.worktree != StatusCode.UNMODIFIED:
+                return False
 
-    def short(self) -> str:
-        s = ""
-        s += "?" if self.untracked else "-"
-        s += "M" if self.modified else "-"
-        s += "R" if self.renamed else "-"
-        s += "D" if self.deleted else "-"
-        s += "C" if self.copied else "-"
-        s += "T" if self.type_changed else "-"
-        s += "A" if self.staged else "-"
-        s += "U" if self.unmerged else "-"
-        return s
+        return True
 
-    def is_clean(self) -> bool:
-        return int(self.untracked) + self.unmerged + self.staged \
-                + self.modified + self.deleted + self.renamed \
-                + self.copied + self.type_changed == 0
+    def summary(self) -> StatusSummary:
+        index = {code: 0 for code in StatusCode}
+        worktree = {code: 0 for code in StatusCode}
 
-    def append(self, file_status: FileStatus):
-        self.files.append(file_status)
+        for status in self.files:
+            index[status.index] += 1
+            worktree[status.worktree] += 1
 
-        if file_status.index == StatusCode.UNTRACKED \
-                or file_status.worktree == StatusCode.UNTRACKED:
-            self.untracked = True
-
-        elif file_status.index == StatusCode.IGNORED \
-                or file_status.worktree == StatusCode.IGNORED:
-            pass
-
-        elif (file_status.index == StatusCode.UNMERGED
-              or file_status.worktree == StatusCode.UNMERGED) \
-            or (file_status.index == StatusCode.DELETED
-                and file_status.worktree == StatusCode.DELETED) \
-            or (file_status.index == StatusCode.ADDED
-                and file_status.worktree == StatusCode.ADDED):
-            self.unmerged += 1
-
-        elif file_status.index == StatusCode.DELETED \
-                or file_status.worktree == StatusCode.DELETED:
-            self.deleted += 1
-
-        elif file_status.index == StatusCode.RENAMED \
-                or file_status.worktree == StatusCode.RENAMED:
-            self.renamed += 1
-
-        elif file_status.index == StatusCode.COPIED \
-                or file_status.worktree == StatusCode.COPIED:
-            self.copied += 1
-
-        elif file_status.index == StatusCode.TYPE_CHANGED \
-                or file_status.worktree == StatusCode.TYPE_CHANGED:
-            self.type_changed += 1
-
-        else:
-            if file_status.index != StatusCode.UNMODIFIED:
-                self.staged += 1
-
-            if file_status.worktree != StatusCode.UNMODIFIED:
-                self.modified += 1
+        return StatusSummary(index, worktree)
 
 
 class GitRepository:
@@ -231,10 +206,16 @@ class GitRepository:
                 f"(after {exc.timeout}s)"
             )
 
-        return GitRepository(path)
+        return GitRepository(path, is_main_worktree=True)
 
-    def __init__(self, path: Path):
+    def __init__(
+        self,
+        path: Path,
+        *,
+        is_main_worktree: bool,
+    ):
         self.path = path
+        self.is_main_worktree = is_main_worktree
         self._worktrees: Optional[list[GitWorktree]] = None
         self._branches: Optional[list[GitBranch]] = None
         self._remote_names: Optional[list[str]] = None
@@ -330,7 +311,7 @@ class GitRepository:
         if self.path == worktree.path:
             return self
 
-        return GitRepository(worktree.path)
+        return GitRepository(worktree.path, is_main_worktree=True)
 
     def clear_cache(
         self,
@@ -459,9 +440,9 @@ class GitRepository:
 
     def current_branch(
         self,
+        worktree: GitWorktree | None = None,
         *,
         cache: bool = True,
-        worktree: GitWorktree | None = None,
     ) -> Optional[GitBranch]:
         for branch in self.list_branches(cache=cache, worktree=worktree):
             if branch.is_head:
@@ -506,6 +487,22 @@ class GitRepository:
         ]
         self._remote_names = remote_names
         return remote_names
+
+    def describe(
+        self,
+        worktree: GitWorktree | None = None,
+    ) -> str:
+        cwd = worktree.path if worktree else self.path
+
+        try:
+            proc = run_cmd(
+                cwd,
+                ("git", "describe", "--tags", "HEAD", "--always")
+            )
+        except subprocess.CalledProcessError as exc:
+            raise GitException(cwd, "Failed to describe HEAD") from exc
+
+        return proc.stdout.strip()
 
     def fetch(
         self,
@@ -584,23 +581,14 @@ class GitRepository:
 
     def status(self, worktree: GitWorktree | None = None) -> GitStatus:
         cwd = worktree.path if worktree else self.path
+
         try:
             proc = run_cmd(cwd, ("git", "status", "--porcelain"))
-        except FileNotFoundError as exc:
-            raise GitException(
-                cwd,
-                "Failed to check status"
-            ) from exc
         except subprocess.CalledProcessError as exc:
-            raise GitException(
-                cwd,
-                "Failed to check status"
-            ) from exc
+            raise GitException(cwd, "Failed to check status") from exc
 
-        status = GitStatus()
-
-        for line in proc.stdout.splitlines():
-            if line:
-                status.append(FileStatus.parse(line))
-
-        return status
+        return GitStatus([
+            FileStatus.parse(line)
+            for line in proc.stdout.splitlines()
+            if line
+        ])

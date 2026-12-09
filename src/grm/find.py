@@ -6,10 +6,13 @@ from stat import S_ISREG, S_ISDIR
 from typing import Annotated
 import typer
 
-from grm.config import FindOptions
-from grm.git import GitException, GitRepository
+from grm.git import GitRepository
 from grm.util import matches_globs
 
+
+HELP_DEPTH = "Maximum search recursion depth (0 for no limit)"
+HELP_HIDDEN = "Include hidden files (starting with '.') in search"
+HELP_FILTERS = "Repository path filter (relative from search root path)"
 
 app = typer.Typer()
 log = logging.getLogger(__name__)
@@ -23,22 +26,22 @@ def cmd_find(
     )],
     depth: Annotated[int, typer.Option(
         "-d", "--depth",
-        help="Maximum search recursion depth (0 for no limit)",
+        help=HELP_DEPTH,
     )] = 0,
     hidden: Annotated[bool, typer.Option(
         "--hidden",
-        help="Include hidden files (starting with '.') in search",
+        help=HELP_HIDDEN,
     )] = False,
     filters: Annotated[list[str], typer.Option(
         "-g", "--glob",
-        help="Repository path filter (relative from search root path)",
+        help=HELP_FILTERS,
     )] = [],
     sort: Annotated[bool, typer.Option(
         "--sort",
         help="Sort result output",
     )] = False,
 ):
-    repos = find_repos(path, FindOptions(depth, hidden, filters))
+    repos = find_repos(path, depth=depth, hidden=hidden, filters=filters)
     if sort:
         repos = list(repos)
         repos.sort(key=lambda r: r.path)
@@ -62,7 +65,7 @@ def cmd_ls(
         help="Sort result output",
     )] = False,
 ):
-    repos = find_repos(path, FindOptions(depth=1, hidden=hidden))
+    repos = find_repos(path, depth=1, hidden=hidden)
     if sort:
         repos = list(repos)
         repos.sort(key=lambda r: r.path)
@@ -71,7 +74,13 @@ def cmd_ls(
         print(repo.path)
 
 
-def find_repos(path: Path, opts: FindOptions) -> set[GitRepository]:
+def find_repos(
+    path: Path,
+    *,
+    depth: int = 0,
+    hidden: bool = False,
+    filters: list[str] = [],
+) -> set[GitRepository]:
     log.debug("Searching for repositories in '%s'...", path)
     dirs: list[Path] = [path]
     repos: set[GitRepository] = set()
@@ -83,10 +92,10 @@ def find_repos(path: Path, opts: FindOptions) -> set[GitRepository]:
             break
 
         relpath = dirpath.relative_to(path)
-        if opts.depth > 0 and len(relpath.parts) > opts.depth:
+        if depth > 0 and len(relpath.parts) > depth:
             continue
 
-        if not opts.hidden and dirpath.name.startswith("."):
+        if not hidden and dirpath.name.startswith("."):
             continue
 
         try:
@@ -95,17 +104,13 @@ def find_repos(path: Path, opts: FindOptions) -> set[GitRepository]:
             dirs.extend(_find_subdirs(dirpath))
             continue
 
-        if opts.filters and not matches_globs(str(relpath), opts.filters):
+        if filters and not matches_globs(str(relpath), filters):
             continue
 
         if S_ISREG(mode):  # linked worktree
-            try:
-                resolved_repo = GitRepository(dirpath).resolve()
-                repos.add(resolved_repo)
-            except GitException as exc:
-                log.warning("WARNING: %s", exc)
+            repos.add(GitRepository(dirpath, is_main_worktree=False))
         elif S_ISDIR(mode):  # main worktree
-            repos.add(GitRepository(dirpath))
+            repos.add(GitRepository(dirpath, is_main_worktree=True))
         else:
             continue
 

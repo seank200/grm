@@ -1,46 +1,12 @@
-from collections.abc import Collection
 from fnmatch import fnmatch
 import logging
 import os
 from pathlib import Path, PurePosixPath
 import subprocess
-import sys
-from tqdm.auto import tqdm
-from typing import Literal, Optional, Union
 from urllib.parse import urlparse
 
 
-ANSI_BLACK = "\033[30m"  # ]
-ANSI_RED = "\033[31m"  # ]
-ANSI_GREEN = "\033[32m"  # ]
-ANSI_YELLOW = "\033[33m"  # ]
-ANSI_BLUE = "\033[34m"  # ]
-ANSI_MAGENTA = "\033[35m"  # ]
-ANSI_CYAN = "\033[36m"  # ]
-ANSI_WHITE = "\033[37m"  # ]
-ANSI_DEFAULT = "\033[38m"  # ]
-
-ANSI_RESET = "\033[0m"  # ]
-ANSI_BOLD = "\033[1m"  # ]
-
-ANSI_COLORS: dict[str, str] = {
-    "black": ANSI_BLACK,
-    "red": ANSI_RED,
-    "green": ANSI_GREEN,
-    "yellow": ANSI_YELLOW,
-    "blue": ANSI_BLUE,
-    "magenta": ANSI_MAGENTA,
-    "cyan": ANSI_CYAN,
-    "white": ANSI_WHITE,
-    "default": ANSI_DEFAULT,
-}
-
 log = logging.getLogger(__name__)
-
-
-AnsiColor = Literal['black'] | Literal['red'] | Literal['green'] \
-        | Literal['yellow'] | Literal['blue'] | Literal['magenta'] \
-        | Literal['cyan'] | Literal['white'] | Literal['default']
 
 
 class GrmException(Exception):
@@ -96,137 +62,6 @@ class RemoteRepository:
     @property
     def name(self) -> str:
         return self._path.name.removesuffix(".git")
-
-
-class TableView:
-    def __init__(self):
-        self.column_names: list[str] = []
-        self.rows: list[Collection] = []
-
-    def add_column(self, name: str):
-        self.column_names.append(name)
-
-    def add_row(self, row: Collection):
-        self.rows.append(row)
-
-    def __str__(self):
-        str_rows: list[list[str]] = [
-            [col if type(col) is str else str(col) for col in row]
-            for row in self.rows
-        ]
-        n_cols = max(
-            max(len(row) for row in self.rows) if self.rows else 0,
-            len(self.column_names)
-        )
-        col_sizes: list[int] = [0] * n_cols
-        for i, col in enumerate(self.column_names):
-            col_sizes[i] = max(col_sizes[i], len(col))
-
-        for row in str_rows:
-            for i, col in enumerate(row):
-                col_sizes[i] = max(col_sizes[i], len(col))
-
-        if self.column_names:
-            column_names: list[str] = [
-                name + (" " * (col_sizes[i] - len(name)))
-                for i, name in enumerate(self.column_names)
-            ]
-            s = " ".join(column_names) + os.linesep
-        else:
-            s = ""
-
-        for row in str_rows:
-            for i, col in enumerate(row):
-                row[i] = col + (" " * (col_sizes[i] - len(col)))
-
-        return s + os.linesep.join(" ".join(row) for row in str_rows)
-
-
-class TqdmWrapper:
-    def __init__(
-        self,
-        desc: Optional[str],
-        total: Optional[Union[int, float]],
-        color: AnsiColor = "green",
-    ):
-        self.tqdm: Optional[tqdm] = None
-
-        self.tqdm_initargs = {
-            "desc": desc,
-            "total": total,
-            "leave": False,
-            "ascii": os.name != "posix",
-            "disable": not sys.stderr.isatty(),
-            "bar_format": "{l_bar}{bar}|{n_fmt}/{total_fmt}",
-            "colour": color,
-        }
-
-    def __enter__(self) -> tqdm:
-        self.tqdm = tqdm(**self.tqdm_initargs)
-        ConsoleHandler.redirect_tqdm += 1
-        return self.tqdm
-
-    def __exit__(self, exc_type, exc_value, traceback):
-        if self.tqdm is not None:
-            self.tqdm.close()
-
-        ConsoleHandler.redirect_tqdm -= 1
-        return False
-
-
-class ConsoleHandler(logging.StreamHandler):
-    redirect_tqdm: int = 0
-
-    def __init__(self, stream=sys.stderr, color: bool | None = None):
-        super().__init__(stream)
-        self.color_preference = color
-        self.color_enabled = self.should_enable_color()
-
-    def emit(self, record: logging.LogRecord):
-        if ConsoleHandler.redirect_tqdm == 0:
-            return super().emit(record)
-
-        try:
-            tqdm.write(self.format(record), file=self.stream)
-            self.flush()
-        except (KeyboardInterrupt, SystemExit):
-            raise
-        except:  # noqa pylint: disable=bare-except
-            self.handleError(record)
-
-    def format(self, record: logging.LogRecord):
-        msg = super().format(record)
-
-        if self.color_enabled:
-            if record.levelno >= logging.ERROR:
-                color = ANSI_RED
-            elif record.levelno >= logging.WARNING:
-                color = ANSI_YELLOW
-            else:
-                color = ""
-
-            return f"{color}{msg}{ANSI_RESET}"
-
-        return msg
-
-    def setStream(self, stream):
-        result = super().setStream(stream)
-        self.color_enabled = self.should_enable_color()
-        return result
-
-    def should_enable_color(self) -> bool:
-        if self.color_preference is not None:
-            return self.color_preference
-
-        if os.name != "posix":
-            return False
-
-        isatty = getattr(self.stream, "isatty")
-
-        try:
-            return isatty and isatty()
-        except Exception:
-            return False
 
 
 def run_cmd(
