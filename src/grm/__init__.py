@@ -34,7 +34,7 @@ def callback(
         help="Always/never enable colors in all output",
     )] = None,
 ):
-    handler = ConsoleHandler(color=color)
+    handler = ConsoleHandler(styles_disabled=color is False)
     if debug:
         log.setLevel(logging.DEBUG)
         handler.setFormatter(logging.Formatter(fmt="[%(name)s] %(message)s"))
@@ -43,8 +43,8 @@ def callback(
     log.addHandler(handler)
 
     if color is False:
-        Text.always_disable_styles = True
-        Table.always_disable_styles = True
+        Text.g_styles_disabled = True
+        Table.g_styles_disabled = True
 
 
 def main():
