@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 import logging
 import os
 from tqdm.auto import tqdm
@@ -75,7 +75,7 @@ class Text:
     UNDERLINE = AnsiCode("4", "24")
     INVERSE = AnsiCode("7", "27")
 
-    disable_style: ClassVar[bool] = False
+    always_disable_styles: ClassVar[bool] = False
     """Global flag to disable all control codes"""
 
     def __init__(
@@ -89,6 +89,7 @@ class Text:
         underline: bool = False,
         inverse: bool = False,
         styles: list[TextStyle] | None = None,
+        disable_styles: bool = False,
     ):
         self.value: str = value if type(value) is str else str(value)
         self.styles: list[TextStyle] = styles or [
@@ -105,6 +106,16 @@ class Text:
                 end=len(self.value),
             )
         ]
+        self.disable_styles: bool = disable_styles
+
+    def join(self, texts: Collection[Union[str, "Text"]]) -> "Text":
+        sep = Text(self.value, styles=self.styles)
+        joined = Text()
+        for i, v in enumerate(texts):
+            joined += v
+            if i < len(texts) - 1:
+                joined += sep
+        return joined
 
     def __eq__(self, value):
         if type(value) is str:
@@ -172,6 +183,7 @@ class Text:
                         dim=s.mode.dim,
                         underline=s.mode.underline,
                         inverse=s.mode.inverse,
+                        disable_styles=self.disable_styles,
                     )
 
             raise RuntimeError("Invalid style")
@@ -197,7 +209,11 @@ class Text:
                     styles.append(TextStyle(style.mode, start, end))
 
             stop = None if reverse and indices.stop == -1 else indices.stop
-            return Text(self.value[indices.start:stop:indices.step], styles=styles)
+            return Text(
+                self.value[indices.start:stop:indices.step],
+                styles=styles,
+                disable_styles=self.disable_styles,
+            )
 
         raise TypeError("Invalid subscript type: " + type(subscript).__name__)
 
@@ -212,7 +228,11 @@ class Text:
                     end=s.end + len(other),
                 ))
 
-            return Text(self.value + other, styles=styles)
+            return Text(
+                self.value + other,
+                styles=styles,
+                disable_styles=self.disable_styles
+            )
 
         if isinstance(other, Text):
             return self._add(other)
@@ -230,7 +250,11 @@ class Text:
                 for s in self.styles
             ]
 
-            return Text(other + self.value, styles=styles)
+            return Text(
+                other + self.value,
+                styles=styles,
+                disable_styles=self.disable_styles,
+            )
 
         if isinstance(other, Text):
             return self._add(other)
@@ -259,6 +283,7 @@ class Text:
                     )
                 )
             self.value += other.value
+            self.disable_styles = self.disable_styles or other.disable_styles
             return self
 
         return NotImplemented
@@ -273,7 +298,11 @@ class Text:
                 end=s.end + len(self.value),
             ))
 
-        return Text(self.value + other.value, styles=styles)
+        return Text(
+            self.value + other.value,
+            styles=styles,
+            disable_styles=self.disable_styles or other.disable_styles,
+        )
 
     def __mul__(self, other):
         if type(other) is not int:
@@ -288,11 +317,18 @@ class Text:
                     end=s.end + i * len(self.value),
                 ))
 
-        return Text(self.value * other, styles=styles)
+        return Text(
+            self.value * other,
+            styles=styles,
+            disable_styles=self.disable_styles,
+        )
 
     def __str__(self):
-        if Text.disable_style:
+        if Text.always_disable_styles or self.disable_styles:
             return self.value
+
+        if self.value == "":
+            return ""
 
         s = ""
 
@@ -328,17 +364,17 @@ class TableColumn(NamedTuple):
 
 
 class Table:
-    disable_style: ClassVar[bool] = False
+    always_disable_styles: ClassVar[bool] = False
 
     def __init__(
         self,
         rows: list[Sequence] | None = None,
         *,
-        color: bool = True,
+        disable_styles: bool = True,
     ):
         self.rows: list[Sequence] = rows or []
         self.columns: list[TableColumn] = []
-        self.color: bool = color
+        self.disable_styles: bool = disable_styles
 
     def add_column(self, name: str):
         self.columns.append(TableColumn(name=name))
@@ -405,7 +441,7 @@ class Table:
             return cell
 
         if isinstance(cell, Text):
-            if Table.disable_style or not self.color:
+            if Table.always_disable_styles or not self.disable_styles:
                 return cell.value
             else:
                 return cell
@@ -451,7 +487,7 @@ class ConsoleHandler(logging.StreamHandler):
     def __init__(self, stream=sys.stderr, color: bool | None = None):
         super().__init__(stream)
         self.color_preference = color
-        self.color_enabled = self.should_enable_color()
+        self.style_enabled = self.should_enable_color()
 
     def emit(self, record: logging.LogRecord):
         if ConsoleHandler.redirect_tqdm == 0:
@@ -466,19 +502,16 @@ class ConsoleHandler(logging.StreamHandler):
             self.handleError(record)
 
     def format(self, record: logging.LogRecord):
-        msg = super().format(record)
+        if not self.style_enabled and record.args:
+            for arg in record.args:
+                if isinstance(arg, Text):
+                    arg.disable_styles = True
 
-        if self.color_enabled:
-            if record.levelno >= logging.ERROR:
-                return str(Text(msg, fg="red"))
-            elif record.levelno >= logging.WARNING:
-                return str(Text(msg, fg="yellow"))
-
-        return msg
+        return super().format(record)
 
     def setStream(self, stream):
         result = super().setStream(stream)
-        self.color_enabled = self.should_enable_color()
+        self.style_enabled = self.should_enable_color()
         return result
 
     def should_enable_color(self) -> bool:

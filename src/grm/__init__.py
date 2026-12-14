@@ -1,19 +1,20 @@
 __version__ = "0.2.0"
 
 import logging
-import sys
 import typer
 from typing import Annotated, Optional
 
 from grm.console import ConsoleHandler, Table, Text
+from grm.clone import app as clone_app
 from grm.status import app as status_app
-from grm.util import GrmException
+from grm.util import GrmException, UserAbort
 
 
 PROG = "grm"
 DESCRIPTION = "Git Repository Manager"
 
 app = typer.Typer()
+app.add_typer(clone_app)
 app.add_typer(status_app)
 
 log = logging.getLogger(__name__)
@@ -36,14 +37,14 @@ def callback(
     handler = ConsoleHandler(color=color)
     if debug:
         log.setLevel(logging.DEBUG)
-        handler.setFormatter(logging.Formatter(fmt="%(name)s: %(message)s"))
+        handler.setFormatter(logging.Formatter(fmt="[%(name)s] %(message)s"))
     else:
         log.setLevel(logging.INFO)
     log.addHandler(handler)
 
     if color is False:
-        Text.disable_style = True
-        Table.disable_style = True
+        Text.always_disable_styles = True
+        Table.always_disable_styles = True
 
 
 def main():
@@ -51,9 +52,25 @@ def main():
         app()
     except KeyboardInterrupt:
         raise SystemExit(130)
+    except UserAbort:
+        log.warning(
+            "%s Operation aborted by user",
+            Text("WARNING:", fg="yellow", bold=True)
+        )
+        raise SystemExit(1)
     except GrmException as exc:
-        log.error("ERROR: %s", exc, exc_info=log.isEnabledFor(logging.DEBUG))
+        log.error(
+            "%s %s",
+            Text("ERROR:", fg="red", bold=True),
+            exc,
+            exc_info=log.isEnabledFor(logging.DEBUG),
+        )
         raise SystemExit(1)
     except Exception as exc:
-        log.error("ERROR: %s", exc, exc_info=True)
+        log.error(
+            "%s %s",
+            Text("ERROR:", fg="red", bold=True),
+            exc,
+            exc_info=True,
+        )
         raise SystemExit(1)

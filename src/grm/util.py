@@ -3,6 +3,7 @@ import logging
 import os
 from pathlib import Path, PurePosixPath
 import subprocess
+import sys
 from urllib.parse import urlparse
 
 
