@@ -347,7 +347,15 @@ class Text:
 
     def __add__(self, other) -> "Text":
         if type(other) is str:
-            other = Text(other)
+            other = Text(
+                other,
+                fg=None,
+                bg=None,
+                bold=None,
+                dim=None,
+                underline=None,
+                inverse=None
+            )
 
         if not isinstance(other, Text):
             return NotImplemented
@@ -359,7 +367,15 @@ class Text:
 
     def __radd__(self, other) -> "Text":
         if type(other) is str:
-            other = Text(other)
+            other = Text(
+                other,
+                fg=None,
+                bg=None,
+                bold=None,
+                dim=None,
+                underline=None,
+                inverse=None
+            )
 
         if not isinstance(other, Text):
             return NotImplemented
